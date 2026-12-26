@@ -1,0 +1,50 @@
+name: Transfer build artifacts to temporary direct download
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Completed build run whose artifacts should be transferred
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Download completed build artifacts on the runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          mkdir artifacts
+          gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -D artifacts
+          find artifacts -type f -printf '%p\t%s bytes\n'
+
+      - name: Pack images and installation seed
+        run: |
+          set -euo pipefail
+          cd artifacts
+          zip -qr ../images-and-seed.zip images-dual-macos-16k-12gb installation-seed-dual-macos-16k
+          ls -lh ../images-and-seed.zip root-storage-macos-16k/userdata-root.img.zst
+
+      - name: Install fyl.at CLI
+        run: curl -fsSL https://fyl.at/cli/install | sh
+
+      - name: Upload temporary direct-download links
+        run: |
+          set -euo pipefail
+          publish() {
+            fyl "$1" --expires 3d --json | python3 -c 'import sys,json; d=json.load(sys.stdin); print(json.dumps({k:d[k] for k in ("url","name","size","expiresAt")}))'
+          }
+          echo '===ARTIFACT_LINK_BEGIN==='
+          publish images-and-seed.zip
+          publish artifacts/root-storage-macos-16k/userdata-root.img.zst
+          publish artifacts/root-storage-macos-16k/userdata-root.json
+          echo '===ARTIFACT_LINK_END==='
